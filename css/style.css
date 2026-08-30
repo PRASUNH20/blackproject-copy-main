@@ -142,8 +142,15 @@ button{font-family:inherit;cursor:pointer;}
   background:linear-gradient(135deg,rgba(109,91,255,.3),rgba(34,211,238,.25));
   border:1px solid var(--border-soft-2);
   box-shadow:0 0 24px rgba(109,91,255,.35);
+  overflow:hidden;
 }
-.brand-logo svg{width:36px;height:36px;filter:drop-shadow(0 0 6px rgba(236,72,153,.4));}
+.brand-logo img,
+.brand-logo .brand-fallback{
+  width:36px;height:36px;display:block;
+  object-fit:contain;
+  filter:drop-shadow(0 0 6px rgba(236,72,153,.4));
+}
+.brand-logo svg{width:36px;height:36px;display:block;filter:drop-shadow(0 0 6px rgba(236,72,153,.4));}
 .main-nav{display:flex;align-items:center;gap:40px;}
 .main-nav a{
   color:#cfd4ee;font-weight:600;font-size:1rem;padding:6px 2px;position:relative;

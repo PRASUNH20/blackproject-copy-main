@@ -78,7 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt->bind_param('ssss', $full_name, $email, $username, $hash);
         if ($stmt->execute()) {
             // Send a verification email with a link.
-            [$sent, $message, $devLink] = send_verification_email($email, $full_name);
+            $userId = $stmt->insert_id;
+            [$sent, $message, $devLink] = send_verification_email($email, $full_name, $userId);
 
             // Store the email in session so the verify page knows which account.
             $_SESSION['pending_verify_email'] = $email;

@@ -1,41 +1,9 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Home | P&R Notes</title>
-++++++
-<link rel="stylesheet" href="css/style.css?v=<?php echo filemtime(__DIR__ . '/css/style.css'); ?>">
-</head>
-<body>
-<div class="blob blob-1"></div>
-<div class="blob blob-2"></div>
-<div class="blob blob-3"></div>
-
-<header class="site-header">
-  <div class="header-inner">
-    <a href="index.php" class="brand">
-      <span class="brand-logo">
-        <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-          <polygon points="50,8 90,78 10,78" fill="none" stroke="#e0332f" stroke-width="6"/>
-          <polygon points="50,92 10,22 90,22" fill="none" stroke="#e0332f" stroke-width="6"/>
-          <circle cx="50" cy="50" r="20" fill="#ffffff"/>
-          <text x="50" y="55" font-size="13" font-weight="700" text-anchor="middle" fill="#e0332f" font-family="Arial">P&amp;R</text>
-        </svg>
-      </span>
-      P&amp;R Notes
-    </a>
-    <nav class="main-nav">
-      <a href="index.php" class="active">Home</a>
-      <a href="notes.php">Notes</a>
-      <a href="upload.php">Uploads</a>
-      <a href="about.php">About us</a>
-    </nav>
-    <div class="header-right">
-      <a href="login.php" class="btn-login">Log In</a>
-    </div>
-  </div>
-</header>
+<?php
+require_once 'config.php';
+$page_title = 'Home';
+$active = 'home';
+include 'includes/header.php';
+?>
 
 <section class="hero">
   <span class="badge-pill">BCA — Tribhuvan University</span>

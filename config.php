@@ -37,6 +37,17 @@ $conn->query("CREATE TABLE IF NOT EXISTS email_verifications (
     INDEX idx_email (email)
 ) ENGINE=InnoDB");
 
+// Compatibility for databases created before numeric email codes were added.
+foreach ([
+    'verification_code_hash' => "ALTER TABLE users ADD COLUMN verification_code_hash VARCHAR(255) NULL",
+    'verification_expires_at' => "ALTER TABLE users ADD COLUMN verification_expires_at DATETIME NULL"
+] as $column => $alterSql) {
+    $hasColumn = $conn->query("SHOW COLUMNS FROM users LIKE '" . $column . "'");
+    if (!$hasColumn || $hasColumn->num_rows === 0) {
+        $conn->query($alterSql);
+    }
+}
+
 // Deletion requests table for admin approval workflow
 $conn->query("CREATE TABLE IF NOT EXISTS deletion_requests (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -65,7 +76,7 @@ if (!$hasFeedback || $hasFeedback->num_rows === 0) {
     $conn->query("ALTER TABLE notes ADD COLUMN rejection_feedback TEXT NULL AFTER status");
 }
 
-define('BASE_URL', '/blackproject/'); // app lives in the blackproject subfolder under htdocs
+define('BASE_URL', '/blackproject-copy-main/'); // app lives in the blackproject-copy-main folder under htdocs
 define('UPLOAD_DIR', __DIR__ . '/uploads/');
 define('UPLOAD_URL', BASE_URL . 'uploads/');
 
@@ -468,7 +479,7 @@ function e($str) {
 // Sender email address used for password-reset emails.
 // For local testing with XAMPP/WAMP, mail() may not deliver; the code
 // below also returns the code so the demo can show it on screen.
-define('MAIL_FROM', 'aesusgod13@gmail.com'); // change to your real sender
+define('MAIL_FROM', getenv('PR_NOTES_MAIL_FROM') ?: 'timalsinaprasun2@gmail.com');
 define('RESET_CODE_TTL', 60);               // 1 minute in seconds
 
 // ------------------------------------------------------------------
@@ -479,11 +490,11 @@ define('RESET_CODE_TTL', 60);               // 1 minute in seconds
 // credentials below to make verification / password-reset emails reach
 // real inboxes. Gmail example: host smtp.gmail.com, port 587, TLS, and
 // an App Password (16 chars) generated with 2-Step Verification on.
-define('MAIL_SMTP_HOST', 'smtp.gmail.com');
-define('MAIL_SMTP_PORT', 587);
-define('MAIL_SMTP_SECURE', 'tls');          // 'tls' for 587, 'ssl' for 465
-define('MAIL_SMTP_USER', 'aesusgod13@gmail.com'); // e.g. yourname@gmail.com
-define('MAIL_SMTP_PASS', 'vdtr glfq xleq qnxk'); // e.g. Gmail App Password
+define('MAIL_SMTP_HOST', getenv('PR_NOTES_SMTP_HOST') ?: 'smtp.gmail.com');
+define('MAIL_SMTP_PORT', (int)(getenv('PR_NOTES_SMTP_PORT') ?: 587));
+define('MAIL_SMTP_SECURE', getenv('PR_NOTES_SMTP_SECURE') ?: 'tls');
+define('MAIL_SMTP_USER', getenv('PR_NOTES_SMTP_USER') ?: 'timalsinaprasun2@gmail.com');
+define('MAIL_SMTP_PASS', getenv('PR_NOTES_SMTP_PASS') ?: '');
 
 /**
  * Whether real SMTP credentials have been configured.
@@ -505,14 +516,15 @@ function send_smtp_email($toEmail, $toName, $subject, $htmlBody, $altBody = '') 
     $smtpFile  = __DIR__ . '/vendor/phpmailer/phpmailer/SMTP.php';
     $mailer    = __DIR__ . '/vendor/phpmailer/phpmailer/PHPMailer.php';
     if (!file_exists($exception) || !file_exists($smtpFile) || !file_exists($mailer)) {
-        return false;
+        return send_native_smtp_email($toEmail, $toName, $subject, $htmlBody, $altBody);
     }
     require_once $exception;
     require_once $smtpFile;
     require_once $mailer;
 
     try {
-        $mail = new \PHPMailer\PHPMailer\PHPMailer(true);
+        $mailerClass = '\\PHPMailer\\PHPMailer\\PHPMailer';
+        $mail = new $mailerClass(true);
         $mail->isSMTP();
         $mail->Host       = MAIL_SMTP_HOST;
         $mail->SMTPAuth   = true;
@@ -532,8 +544,57 @@ function send_smtp_email($toEmail, $toName, $subject, $htmlBody, $altBody = '') 
         $mail->send();
         return true;
     } catch (\Throwable $e) {
-        return false;
+        return send_native_smtp_email($toEmail, $toName, $subject, $htmlBody, $altBody);
     }
+}
+
+/** Minimal authenticated SMTP fallback for installs without PHPMailer. */
+function send_native_smtp_email($toEmail, $toName, $subject, $htmlBody, $altBody = '') {
+    $transport = MAIL_SMTP_SECURE === 'ssl' ? 'ssl://' : 'tcp://';
+    $socket = @stream_socket_client($transport . MAIL_SMTP_HOST . ':' . MAIL_SMTP_PORT, $errno, $errstr, 15);
+    if (!$socket) return false;
+    stream_set_timeout($socket, 15);
+
+    $read = function () use ($socket) {
+        $response = '';
+        while (($line = fgets($socket, 1024)) !== false) {
+            $response .= $line;
+            if (strlen($line) < 4 || $line[3] !== '-') break;
+        }
+        return $response;
+    };
+    $send = function ($command) use ($socket, $read) {
+        fwrite($socket, $command . "\r\n");
+        $response = $read();
+        return preg_match('/^2|^3/m', $response) === 1;
+    };
+
+    $greeting = $read();
+    $ok = preg_match('/^220/m', $greeting) === 1 && $send('EHLO localhost');
+    if ($ok && MAIL_SMTP_SECURE === 'tls') {
+        $ok = $send('STARTTLS');
+    }
+    if ($ok && MAIL_SMTP_SECURE === 'tls') {
+        $ok = @stream_socket_enable_crypto($socket, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) === true
+            && $send('EHLO localhost');
+    }
+    $ok = $ok && $send('AUTH LOGIN')
+        && $send(base64_encode(MAIL_SMTP_USER))
+        && $send(base64_encode(MAIL_SMTP_PASS))
+        && $send('MAIL FROM:<' . MAIL_FROM . '>')
+        && $send('RCPT TO:<' . $toEmail . '>')
+        && $send('DATA');
+    if ($ok) {
+        $body = $altBody !== '' ? $altBody . "\r\n\r\n" . $htmlBody : $htmlBody;
+        $headers = 'From: P&R Notes <' . MAIL_FROM . ">\r\n"
+                 . 'To: ' . $toName . ' <' . $toEmail . ">\r\n"
+                 . 'Subject: ' . $subject . "\r\n"
+                 . "MIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n";
+        $ok = $send($headers . $body . "\r\n.");
+    }
+    fwrite($socket, "QUIT\r\n");
+    fclose($socket);
+    return $ok;
 }
 
 /**
@@ -599,7 +660,7 @@ function send_reset_code($toEmail, $fullName) {
  *   [1] string       user-facing message
  *   [2] string|null  optional on-screen "dev link" when mail() cannot deliver
  */
-function send_verification_email($email, $fullName) {
+function send_verification_email($email, $fullName, $userId = 0) {
     global $conn;
 
     // Self-healing: ensure the token table exists (idempotent, safe to run
@@ -619,6 +680,10 @@ function send_verification_email($email, $fullName) {
     $token     = bin2hex(random_bytes(32));
     $tokenHash = hash('sha256', $token);
     $expiresAt = date('Y-m-d H:i:s', time() + 24 * 3600); // 24 hours
+    $code = generate_numeric_code(6);
+    if ($userId > 0) {
+        store_verification_code($userId, $code, 900);
+    }
 
     $old = $conn->prepare("UPDATE email_verifications SET used = 1 WHERE email = ? AND used = 0");
     $old->bind_param('s', $email);
@@ -633,13 +698,16 @@ function send_verification_email($email, $fullName) {
 $link = absolute_base_url() . 'verify_email.php?token=' . $token;
     $subject = 'P&R Notes — Verify Your Email';
     $plain   = "Hello " . $fullName . ",\n\n"
-             . "Welcome to P&R Notes! Please verify your email address by clicking the link below:\n\n"
+             . "Welcome to P&R Notes! Your email verification code is: " . $code . "\n\n"
+             . "You can also verify by clicking the link below:\n\n"
              . "   " . $link . "\n\n"
              . "This link expires in 24 hours.\n\n"
              . "If you did not create an account, you can safely ignore this email.\n\n"
              . "— P&R Notes Team";
     $html = "<p>Hello " . htmlspecialchars($fullName, ENT_QUOTES, 'UTF-8') . ",</p>"
-          . "<p>Welcome to P&R Notes! Please verify your email address by clicking the button below:</p>"
+          . "<p>Welcome to P&R Notes! Your email verification code is:</p>"
+          . "<p style='font-size:28px;font-weight:bold;letter-spacing:4px;'>" . $code . "</p>"
+          . "<p>Or verify by clicking the button below:</p>"
           . "<p style='margin:24px 0;'><a href='" . htmlspecialchars($link, ENT_QUOTES, 'UTF-8') . "' "
           . "style='background:#e0332f;color:#fff;padding:12px 22px;border-radius:8px;text-decoration:none;font-weight:bold;'>Verify My Email</a></p>"
           . "<p>Or copy this link into your browser:<br>" . htmlspecialchars($link, ENT_QUOTES, 'UTF-8') . "</p>"

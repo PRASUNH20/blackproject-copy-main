@@ -6,8 +6,33 @@ $status = '';   // 'info' | 'success' | 'error'
 $message = '';
 $email = '';
 
+// Case 0: A six-digit code was submitted from the inbox screen.
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['verification_code'])) {
+  $email = strtolower(trim($_POST['email'] ?? $_SESSION['pending_verify_email'] ?? ''));
+  $code = trim($_POST['verification_code'] ?? '');
+  $stmt = $conn->prepare("SELECT id FROM users WHERE email=? AND is_verified=0");
+  $stmt->bind_param('s', $email);
+  $stmt->execute();
+  $user = $stmt->get_result()->fetch_assoc();
+  $stmt->close();
+
+  if ($user && preg_match('/^\d{6}$/', $code) && verify_numeric_code($user['id'], $code)) {
+    $upd = $conn->prepare("UPDATE users SET is_verified=1, verification_code_hash=NULL, verification_expires_at=NULL WHERE id=?");
+    $upd->bind_param('i', $user['id']);
+    $upd->execute();
+    $upd->close();
+    $status = 'success';
+    $message = 'Your email has been verified successfully. You can now log in to your account.';
+    unset($_SESSION['pending_verify_msg'], $_SESSION['pending_verify_email'], $_SESSION['pending_verify_link']);
+  } else {
+    $status = 'error';
+    $message = 'That verification code is invalid or expired. Please check the email and try again.';
+  }
+}
+
 // Case 1: A verification link was clicked (token in query string).
 $token = trim($_GET['token'] ?? '');
+if ($status === '') {
 if ($token !== '') {
     $tokenHash = hash('sha256', $token);
     $now = date('Y-m-d H:i:s');
@@ -59,6 +84,7 @@ if ($token !== '') {
         $message = 'This page is only accessible as part of the registration process.';
     }
 }
+}
 
 $page_title = 'Verify Email';
 include 'includes/header.php';
@@ -72,6 +98,14 @@ include 'includes/header.php';
       <?php if (!empty($email)): ?>
         <p class="hint-text" style="text-align:center;">We sent the verification link to <strong><?php echo e($email); ?></strong>.</p>
       <?php endif; ?>
+      <form method="POST" action="verify_email.php" style="margin-top:20px;">
+        <input type="hidden" name="email" value="<?php echo e($email); ?>">
+        <div class="form-group">
+          <label for="verification_code">Verification Code</label>
+          <input type="text" id="verification_code" name="verification_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="Enter the 6-digit code" required autofocus>
+        </div>
+        <button type="submit" class="btn-primary">Verify Email</button>
+      </form>
       <p class="hint-text" style="text-align:center;">The link expires in 24 hours. If you can't find it, check your spam/junk folder.</p>
       <?php if (!empty($_SESSION['verify_dev_link'])): ?>
         <div class="alert alert-info" style="background:rgba(109,91,255,.12);border:1px solid rgba(124,108,255,.3);color:#b7c0ff;border-radius:12px;padding:14px;margin-top:14px;font-size:.9rem;">
